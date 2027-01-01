@@ -293,7 +293,7 @@ def _compute_entity_counts(sentences) -> dict[str, int]:
         for name, extractor in extractors.items():
             # All Alpha extractors expose ``extract_spans(text) -> iterable``.
             try:
-                matches = list(extractor.extract_spans(s.text))  # ty: ignore[unresolved-attribute]
+                matches = list(extractor.extract_spans(s.text))  # ty: ignore[missing-attribute]
             except Exception:
                 # Defensive: extractor errors don't break summary
                 # construction. The downside is silent miss; the

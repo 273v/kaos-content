@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `register_table` works with DuckDB 2 when `pyarrow` is not installed. DuckDB 2 wraps
+  the missing-module error, which bypassed the existing fallback.
 - **Words no longer run into image alt text or padded inline elements.**
   `serialize_text` rendered an image's alt text with no separation, so
   `<img alt="Return to top"><a>Return to top</a>` became `Return to
@@ -66,6 +68,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `<textarea>` never contribute text. A `<nav>`, `<header>` or
   `<footer>` that wraps `<main>`, an `<article>` or `role="main"` (lxml
   nests the rest of a page inside an unclosed one) is no longer skipped.
+
+### Security
+
+- Raised the `Pillow` floor of the `images` extra to 13.0.0 and the `duckdb` floor of
+  the `duckdb` extra to 1.4.2; older releases have known advisories. Pillow
+  CVE-2026-137940 (`ImageMath` integer division) has no fixed release yet; this
+  package does not use `ImageMath`.
+- Updated the lock file (`certifi` PYSEC-2026-4320, `filelock`, `fsspec`, `pillow`) and the pinned GitHub Actions.
 
 ## [0.1.8] — 2026-09-25
 

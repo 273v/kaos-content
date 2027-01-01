@@ -29,7 +29,7 @@ from lxml import html as lxml_html
 # lxml ships partial type stubs; ty can't resolve `lxml.etree`. The runtime
 # import is fine — see test_html_serializer / fuzz_html. Suppression is local
 # to this one symbol so other lxml typos still surface as ty errors.
-from lxml.etree import LxmlError  # ty: ignore[unresolved-import]
+from lxml.etree import LxmlError  # ty: ignore[import-not-found]
 from lxml.html import HtmlElement, HTMLParser
 
 from kaos_content.model.attr import Attr, Caption, Provenance, SourceRef
