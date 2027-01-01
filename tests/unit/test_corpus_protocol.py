@@ -71,7 +71,7 @@ def _corpus_factories(document: ContentDocument) -> list[tuple[str, Corpus]]:
         ("ContentDocumentCorpus", ContentDocumentCorpus([document])),
     ]
     if _has_ml_core:
-        from kaos_ml_core.corpus import Corpus as MLCorpus  # ty: ignore[unresolved-import]
+        from kaos_ml_core.corpus import Corpus as MLCorpus  # ty: ignore[import-not-found]
 
         factories.append(("kaos_ml_core.Corpus", MLCorpus.from_paragraphs(document)))
     return factories
@@ -170,7 +170,7 @@ class TestMLCoreCorpusProtocolAliases:
     def test_aliases_delegate_to_canonical_accessors(
         self, sample_document: ContentDocument
     ) -> None:
-        from kaos_ml_core.corpus import Corpus as MLCorpus  # ty: ignore[unresolved-import]
+        from kaos_ml_core.corpus import Corpus as MLCorpus  # ty: ignore[import-not-found]
 
         corpus = MLCorpus.from_paragraphs(sample_document)
         assert corpus.size == len(corpus)

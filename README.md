@@ -39,7 +39,7 @@ specific capabilities:
 |---|---|---|
 | `[markdown]` | `markdown-it-py[plugins]` | `parse_markdown` round-trip |
 | `[html]` | `lxml>=6.1` | HTML parser to AST |
-| `[images]` | `Pillow>=12.2`, `numpy` | `KaosImage` wrapper (PIL + DPI + provenance) |
+| `[images]` | `Pillow>=13`, `numpy` | `KaosImage` wrapper (PIL + DPI + provenance) |
 | `[layout]` | `numpy` only | Layout primitives (X-Y cut, projection profiles, clustering, valley detection). Operates on numeric coordinate arrays — no PIL, no raster IO. Install `[images]` separately if you also need to load source images. |
 | `[polars]` | `polars>=1.5.0` | `TabularDocument` ↔ Polars DataFrame |
 | `[duckdb]` | `duckdb>=1.1.1` | DuckDB SQL bridge for tabular |

@@ -27,6 +27,7 @@ Usage::
 
 from __future__ import annotations
 
+import importlib
 import logging
 import math
 import re
@@ -399,12 +400,16 @@ def register_table(
     view_name = name or table.name
 
     try:
+        # DuckDB reads Polars frames through pyarrow. Check for it up front:
+        # DuckDB 2 wraps the missing-module error in InvalidInputException,
+        # which would bypass the ImportError fallback below.
+        importlib.import_module("pyarrow")
         from kaos_content.bridges.polars import table_to_polars
 
         df = table_to_polars(table)
         con.register(view_name, df)
     except ImportError:
-        # Fallback: build CREATE TABLE + INSERT from Python values
+        # No Polars or no pyarrow: build CREATE TABLE + INSERT from Python values
         _register_table_fallback(con, table, view_name)
 
     return view_name

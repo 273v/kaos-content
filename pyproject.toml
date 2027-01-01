@@ -63,14 +63,15 @@ dependencies = [
 # polars / duckdb / dedup-perceptual) all resolve from PyPI directly.
 markdown = ["markdown-it-py[plugins]>=3.0.0"]
 html = ["lxml>=6.1.0"]                          # >=6.1 closes CVE-2026-41066
-# Pillow >=12.2.0 closes CVE-2026-40192. numpy >=2.1.0 is the first
+# Pillow >=13.0.0 is the first release with fixes for the 2026 decoder
+# advisories. numpy >=2.1.0 is the first
 # release with cp313 wheels (numpy 2.0.0 / 2.0.1 require source-build
 # on Python 3.13, which kills CI Install times by ~20 min). polars
 # >=1.5.0 is likewise the first cp313-wheeled release. duckdb >=1.4.0
 # is the first release whose cursor ``description`` reports DuckDBPyType
 # (older releases return DB-API codes like "NUMBER"), which
 # bridges.duckdb.query_to_table needs to infer column types.
-images = ["Pillow>=12.2.0", "numpy>=2.1.0"]
+images = ["Pillow>=13.0.0", "numpy>=2.1.0"]
 layout = ["numpy>=2.1.0"]
 nlp = ["kaos-nlp-core>=0.1.6,<0.2"]
 # [graph] points at kaos-graph (sibling on PyPI). Provides the
@@ -80,7 +81,7 @@ nlp = ["kaos-nlp-core>=0.1.6,<0.2"]
 # and an embedder to run dedup(embedder=...).
 graph = ["kaos-graph>=0.1.4,<0.2"]
 polars = ["polars>=1.5.0"]
-duckdb = ["duckdb>=1.4.0"]
+duckdb = ["duckdb>=1.4.2"]
 # Dense embeddings + cross-encoder reranking via Rust ort cdylib
 # (KNT-601). Powers SearchableDocument(retrieval='embeddings'|'hybrid'),
 # SearchableCorpus, EmbeddingChunker (max_tokens). 0.2.0a2 is the
@@ -128,7 +129,7 @@ dev = [
   # absent (`@requires_nda_fixtures`).
   "kaos-office>=0.1.0a2,<0.2",
   "scipy>=1.14.1",
-  "Pillow>=12.2.0",
+  "Pillow>=13.0.0",
   "numpy>=2.1.0",
   # polars is excluded on CPython 3.15 (pre-GA) only: its Series
   # expression dispatch returns None there (pola-rs/polars#28347, #29419),
@@ -136,7 +137,7 @@ dev = [
   # marker once a polars release fixes it; the compat 3.15 leg likewise
   # omits --extra polars.
   "polars>=1.5.0; python_version < '3.15'",
-  "duckdb>=1.4.0",
+  "duckdb>=1.4.2",
   "imagehash>=4.3.1",
   # The dev group mirrors every published [extra] so the lint, test,
   # and min-deps lanes cover every code path the package can take. lxml
@@ -155,7 +156,7 @@ dev = [
   # JSON deserialization, markdown round-trip. Lives under tests/fuzz.
   "hypothesis>=6.130.0",
   "ruff>=0.15.12",
-  "ty>=0.0.34,<0.1",
+  "ty>=0.0.115,<0.1",
 ]
 
 [project.urls]
