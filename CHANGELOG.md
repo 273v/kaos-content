@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `register_table` and `register_document` keep their data when `pyarrow` is installed.
+  They made temporary views, which DuckDB does not save in a database file or include in
+  `EXPORT DATABASE`. They now create tables, as they already did without `pyarrow`, and
+  replace a table of the same name. A read-only database still gets a view.
 - `register_table` works with DuckDB 2 when `pyarrow` is not installed. DuckDB 2 wraps
   the missing-module error, which bypassed the existing fallback.
 - **Words no longer run into image alt text or padded inline elements.**
