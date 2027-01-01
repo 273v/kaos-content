@@ -5,7 +5,7 @@ Requires the ``duckdb`` optional extra::
     pip install kaos-content[duckdb]
 
 DuckDB is the SQL engine for kaos-tabular. This bridge handles:
-- Registering a Table as a queryable DuckDB view
+- Registering a Table as a queryable DuckDB table
 - Converting DuckDB query results back to Table
 - ColumnType ↔ DuckDB type mapping (full round-trip)
 
@@ -32,6 +32,7 @@ import logging
 import math
 import re
 from typing import Any
+from uuid import uuid4
 from weakref import WeakSet
 
 logger = logging.getLogger(__name__)
@@ -384,18 +385,23 @@ def register_table(
     *,
     name: str | None = None,
 ) -> str:
-    """Register a Table as a queryable DuckDB view.
+    """Make a Table queryable in DuckDB under a name.
 
     Uses the Polars bridge internally (Table → Polars DataFrame → DuckDB).
     This is the most robust path because Polars ↔ DuckDB share Arrow.
 
+    The data is copied into a table, so it is saved in a database file and
+    included in ``EXPORT DATABASE``. An existing table of the same name is
+    replaced. A read-only database cannot hold a new table: there it is a
+    temporary view, which needs Polars and pyarrow.
+
     Args:
         con: DuckDB connection.
         table: The Table to register.
-        name: View name in DuckDB. Defaults to ``table.name``.
+        name: Name in DuckDB. Defaults to ``table.name``.
 
     Returns:
-        The registered view name.
+        The registered name.
     """
     view_name = name or table.name
 
@@ -407,12 +413,37 @@ def register_table(
         from kaos_content.bridges.polars import table_to_polars
 
         df = table_to_polars(table)
-        con.register(view_name, df)
+        if _is_read_only(con):
+            con.register(view_name, df)
+        else:
+            _save_as_table(con, df, view_name)
     except ImportError:
         # No Polars or no pyarrow: build CREATE TABLE + INSERT from Python values
         _register_table_fallback(con, table, view_name)
 
     return view_name
+
+
+def _is_read_only(con: duckdb.DuckDBPyConnection) -> bool:
+    """True if the connection cannot write to its current database."""
+    rows = con.execute(
+        "SELECT readonly FROM duckdb_databases() WHERE database_name = current_database()"
+    ).fetchall()
+    return bool(rows and rows[0][0])
+
+
+def _save_as_table(con: duckdb.DuckDBPyConnection, df: Any, name: str) -> None:
+    """Copy a Polars DataFrame into a table.
+
+    ``con.register`` only makes a temporary view, which is not saved or exported.
+    """
+    source = f"_kaos_register_{uuid4().hex}"
+    con.register(source, df)
+    try:
+        # ``source`` is generated above and ``name`` is quoted. nosec B608.
+        con.execute(f"CREATE OR REPLACE TABLE {_quote_ident(name)} AS SELECT * FROM {source}")  # nosec B608
+    finally:
+        con.unregister(source)
 
 
 def _register_table_fallback(
