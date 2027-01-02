@@ -13,6 +13,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **HTML parser: a `<header>` or `<footer>` is skipped only when it is page furniture.**
+  Both were dropped wherever they stood, so a profile page whose `<header>` holds the
+  `<h1>`, job title and contact links lost all of them, and an article lost its title
+  block and byline. Now a `<header>` / `<footer>` inside `<main>`, `<article>`,
+  `<section>`, `<aside>` or a `role="main"` / `role="article"` element is content (HTML
+  maps it to a page landmark only outside those elements), and a page-level one is kept
+  when it holds the page's only `<h1>`. A page header whose `<h1>` is the site name, on a
+  page whose content has its own `<h1>`, is still skipped. `<nav>` is skipped as before,
+  also inside a header that is kept; other furniture in such a header (a logo, a share
+  menu) is converted with it.
+- **HTML parser: a link with no content is no longer rendered as its own URL.** An
+  `<a href>` with nothing visible inside now gives: nothing when it has
+  `aria-hidden="true"` (a heading permalink such as
+  `<h2><a href="#experience" aria-hidden="true"></a>Experience</h2>`, which became
+  `## [https://…#experience](https://…#experience)Experience`); a link named by its
+  `aria-label`, `title`, or the name of the icon inside it (`aria-label`, `title`, SVG
+  `<title>`, image `alt`, screen-reader-only text); nothing when it has no name and only
+  points at a fragment of the same page. A link with no name that points at another
+  resource is kept, because its target is given nowhere else: a `mailto:` or `tel:` link
+  shows the address or number, any other link shows its URL as before.
+- **HTML parser: an `<a>` with no `href` is plain content**, not a link with an empty
+  target (`[Share]()`).
+- **HTML parser: a heading inside a link stays a heading.**
+  `<a href="/p"><h3>Name</h3><span>Role</span></a>` became one inline link with a line
+  break and lost the heading. The content of such a link now keeps its block structure and
+  each heading carries the link: `### [Name](/p)` followed by `Role`. This also holds in a
+  list item. A link that wraps blocks but no heading is one inline link as before.
+- **HTML parser: two links that touch are separated by a space.**
+  `<li><a>Office</a><a href="tel:…">+1 555…</a></li>` gave `Office+1 555…` as text.
+- **A heading is one line.** `<h1>First<br>Last</h1>` was written as `# First\` and
+  `Last` on the next line, which is not an ATX heading. The HTML parser now turns line
+  breaks inside a heading (`<br>`, block children) into spaces, so the heading text is
+  `First Last` in every output. `serialize_markdown` writes a hard or soft break inside
+  any heading as a space, which also fixes multi-line setext headings on round trip.
 - `register_table` and `register_document` keep their data when `pyarrow` is installed.
   They made temporary views, which DuckDB does not save in a database file or include in
   `EXPORT DATABASE`. They now create tables, as they already did without `pyarrow`, and

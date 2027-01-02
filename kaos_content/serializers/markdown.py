@@ -79,6 +79,11 @@ def _merge_adjacent_spans(md: str) -> str:
 # Inline-context characters that always need escaping in text nodes.
 # NOT escaped: ( ) { } # + - . ! | > &  — these are only dangerous in
 # specific contexts (line-start, table cells) handled separately.
+# Stand-in for a line break inside single-line content (see
+# ``_render_heading``). U+0000 cannot appear in valid markdown text.
+_BREAK_MARK = "\x00"
+_BREAK_RUN_RE = re.compile(r" *\x00[ \x00]*")
+
 _INLINE_ESCAPE = re.compile(r"([\\`*_\[\]<~])")
 
 # Characters/patterns dangerous only at line start (would trigger block syntax).
@@ -135,6 +140,9 @@ class _SerializerContext:
         self._view = view
         self._allow_raw_html = allow_raw_html
         self._redacted_refs: set[str] = set()
+        # True while rendering content that must stay on one line (an ATX
+        # heading): line breaks are then written as ``_BREAK_MARK``.
+        self._single_line = False
         self._build_redaction_set()
 
     def _safe_url(self, url: str) -> str:
@@ -267,7 +275,16 @@ class _SerializerContext:
 
     def _render_heading(self, heading: Any, indent: str, ref: str = "") -> str:
         prefix = "#" * heading.depth
-        inlines = self._render_inlines(heading.children, ref_prefix=ref)
+        # An ATX heading is one line: a hard or soft break inside it would
+        # end the heading and start a paragraph. Each run of breaks (with
+        # the spaces around it) is written as one space.
+        self._single_line = True
+        try:
+            inlines = self._render_inlines(heading.children, ref_prefix=ref)
+        finally:
+            self._single_line = False
+        if _BREAK_MARK in inlines:
+            inlines = _BREAK_RUN_RE.sub(" ", inlines).strip()
         label = getattr(heading, "numbering_label", None)
         if label:
             return f"{indent}{prefix} {label} {inlines}"
@@ -625,9 +642,9 @@ class _SerializerContext:
                 return f"<!-- raw {inline.format} stripped -->"
             return ""
         if node_type == "line_break":
-            return "\\\n"
+            return _BREAK_MARK if self._single_line else "\\\n"
         if node_type == "soft_break":
-            return "\n"
+            return _BREAK_MARK if self._single_line else "\n"
         if node_type == "span":
             rev_cls = revision_class(inline)
             if rev_cls and should_skip_revision(rev_cls, self._view):
