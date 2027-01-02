@@ -13,6 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **HTML parser: `<header>` and `<footer>` are skipped only when they are page chrome.**
+  One inside a sectioning element, or a page-level one that holds the page's only `<h1>`,
+  is now content. `<nav>` is still skipped.
+- **HTML parser: links with no visible content.** An empty link takes its accessible name
+  as text where it has one, and is omitted when it is hidden or points at a fragment of
+  the same page; it is no longer rendered as its own URL in those cases. An `<a>` with no
+  `href` is plain content.
+- **HTML parser: block structure inside links.** A heading inside a link stays a heading,
+  and adjacent links are separated by a space.
+- **Headings are one line.** Line breaks inside a heading become spaces in the parsed
+  document and in markdown output.
 - `register_table` and `register_document` keep their data when `pyarrow` is installed.
   They made temporary views, which DuckDB does not save in a database file or include in
   `EXPORT DATABASE`. They now create tables, as they already did without `pyarrow`, and

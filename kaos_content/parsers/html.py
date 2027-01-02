@@ -20,7 +20,7 @@ import re
 import threading
 import uuid
 from collections.abc import Callable
-from urllib.parse import urljoin
+from urllib.parse import unquote, urljoin
 
 from kaos_core.logging import get_logger
 from kaos_core.security import is_safe_url as _is_safe_url
@@ -65,6 +65,7 @@ from kaos_content.model.inlines import (
 )
 from kaos_content.model.metadata import DocumentMetadata
 from kaos_content.model.table import Cell, Row, TableSection
+from kaos_content.traversal.visitor import walk
 
 logger = get_logger(__name__)
 
@@ -164,7 +165,22 @@ BLOCK_LEVEL_TAGS = frozenset(
     }
 )
 # Page chrome containers, skipped unless they wrap the main content.
+# ``<header>`` and ``<footer>`` are chrome only at page level; see
+# :func:`_is_chrome`.
 _CHROME_TAGS = frozenset({"nav", "header", "footer"})
+
+# Sectioning elements. A ``<header>`` or ``<footer>`` inside one belongs to
+# that section (an article's title block, a post's byline), not to the
+# page: HTML maps it to the ``banner`` / ``contentinfo`` landmark only when
+# it has no such ancestor (HTML-AAM, "header" and "footer" rows).
+_SECTIONING_TAGS = frozenset({"article", "aside", "main", "nav", "section"})
+_SECTIONING_ROLES = frozenset({"article", "main"})
+
+# Elements whose content is never rendered as page content.
+_NON_CONTENT_TAGS = frozenset({"nav", "template", "noscript", "script", "style", "svg"})
+
+# Classes that hide text visually but keep it for screen readers.
+_SCREEN_READER_CLASSES = frozenset({"sr-only", "visually-hidden", "screen-reader-text"})
 
 # Form controls carry option lists and field values, not page content.
 _FORM_CONTROL_TAGS = frozenset({"select", "datalist", "textarea"})
@@ -490,13 +506,89 @@ def _wraps_main_content(el: HtmlElement) -> bool:
     return bool(el.xpath(".//main | .//article | .//*[@role='main']"))
 
 
+def _is_page_level(el: HtmlElement) -> bool:
+    """True if no ancestor of ``el`` is a sectioning element."""
+    for anc in el.iterancestors():
+        tag = anc.tag.lower() if isinstance(anc.tag, str) else ""
+        if tag in _SECTIONING_TAGS or anc.get("role") in _SECTIONING_ROLES:
+            return False
+    return True
+
+
+def _has_heading_text(el: HtmlElement) -> bool:
+    return bool((el.text_content() or "").strip()) or el.find(".//img[@alt]") is not None
+
+
+def _is_content_h1(h1: HtmlElement) -> bool:
+    """True if ``h1`` is outside page-level chrome and other unrendered content."""
+    for anc in h1.iterancestors():
+        tag = anc.tag.lower() if isinstance(anc.tag, str) else ""
+        if tag in _NON_CONTENT_TAGS:
+            return False
+        if tag in ("header", "footer") and _is_page_level(anc):
+            return False
+    return True
+
+
+def _holds_page_heading(el: HtmlElement) -> bool:
+    """True if ``el`` holds an ``<h1>`` and the content outside chrome has none.
+
+    A profile or landing page often puts its ``<h1>`` and the whole
+    identity block in the page ``<header>``, next to the site navigation;
+    that header is content. When the rest of the page has its own
+    ``<h1>``, an ``<h1>`` in the page header is the site name and the
+    header stays chrome.
+    """
+    own = False
+    for h1 in el.iter("h1"):
+        if not _has_heading_text(h1):
+            continue
+        inside_unrendered = False
+        for anc in h1.iterancestors():
+            if anc is el:
+                break
+            if isinstance(anc.tag, str) and anc.tag.lower() in _NON_CONTENT_TAGS:
+                inside_unrendered = True
+                break
+        if not inside_unrendered:
+            own = True
+            break
+    if not own:
+        return False
+    root = el.getroottree().getroot()
+    return not any(_has_heading_text(h1) and _is_content_h1(h1) for h1 in root.iter("h1"))
+
+
+def _is_chrome(el: HtmlElement, tag: str) -> bool:
+    """True if a ``<nav>``, ``<header>`` or ``<footer>`` is page furniture.
+
+    * One that wraps the main content (unclosed-tag recovery) never is.
+    * ``<nav>`` otherwise always is, wherever it sits.
+    * ``<header>`` / ``<footer>`` inside a sectioning element (``<main>``,
+      ``<article>``, ``<section>``, ``<aside>``, ``role="main"``, ...)
+      belong to that section and are content.
+    * A page-level ``<header>`` / ``<footer>`` is furniture unless it holds
+      the page's only ``<h1>`` (see :func:`_holds_page_heading`).
+
+    Content kept this way is still walked normally, so a ``<nav>`` inside
+    a kept ``<header>`` is skipped.
+    """
+    if _wraps_main_content(el):
+        return False
+    if tag == "nav":
+        return True
+    if not _is_page_level(el):
+        return False
+    return not _holds_page_heading(el)
+
+
 def _skip(el: HtmlElement, tag: str) -> bool:
     """True if ``el`` (lower-cased ``tag``) produces no content."""
     if tag in SKIP_TAGS:
         if tag == "form":
             return not _is_page_form(el)
         if tag in _CHROME_TAGS:
-            return not _wraps_main_content(el)
+            return _is_chrome(el, tag)
         return True
     return tag in _FORM_CONTROL_TAGS or should_skip_element(el)
 
@@ -1040,7 +1132,10 @@ def _collect_inlines(el: HtmlElement, url: str) -> list[_InlineItem]:
     """Inline items for ``el``'s text and children (not its tail)."""
     items: list[_InlineItem] = []
     _append_text(items, el.text)
+    # True while the last thing emitted is a link with nothing after it.
+    after_link = False
     for child in el:
+        is_link = False
         if isinstance(child.tag, str):
             tag = child.tag.lower()
             if not _skip(child, tag):
@@ -1049,8 +1144,18 @@ def _collect_inlines(el: HtmlElement, url: str) -> list[_InlineItem]:
                     items.extend(_collect_inlines(child, url))
                     items.append(_BOUNDARY)
                 else:
-                    items.extend(_spaced_inline_items(child, url))
+                    new = _spaced_inline_items(child, url)
+                    if tag == "a" and any(isinstance(i, Link) for i in new):
+                        # Two links that touch (``<a>Office</a><a>Phone</a>``)
+                        # are two targets, set apart by the page's styles;
+                        # once the markup is gone nothing else would
+                        # separate their words.
+                        if after_link:
+                            items.append(mk_text(" "))
+                        is_link = True
+                    items.extend(new)
         _append_text(items, child.tail)
+        after_link = is_link and not child.tail
     return items
 
 
@@ -1173,6 +1278,92 @@ def _spaced_inline_items(el: HtmlElement, url: str) -> list[_InlineItem]:
     return items
 
 
+def _collapsed(value: str | None) -> str:
+    return " ".join(value.split()) if value else ""
+
+
+def _descendant_name(el: HtmlElement) -> str:
+    """First accessible name carried by a descendant of ``el`` (or ``""``).
+
+    Looks at what gives an icon its name when nothing is drawn as text: an
+    ``aria-label`` or ``title`` attribute, an SVG ``<title>``, an image's
+    ``alt``, and text hidden with a screen-reader-only class. Subtrees
+    with ``aria-hidden="true"`` are not exposed and are ignored.
+    """
+    for child in el:
+        if not isinstance(child.tag, str) or child.get("aria-hidden") == "true":
+            continue
+        tag = child.tag.lower()
+        if tag in ("script", "style", "template", "noscript"):
+            continue
+        name = _collapsed(child.get("aria-label")) or _collapsed(child.get("title"))
+        if not name and tag == "title":
+            name = _collapsed(child.text_content())
+        if not name and tag == "img":
+            name = _collapsed(child.get("alt"))
+        if not name and _SCREEN_READER_CLASSES.intersection(child.get("class", "").split()):
+            name = _collapsed(child.text_content())
+        name = name or _descendant_name(child)
+        if name:
+            return name
+    return ""
+
+
+def _is_same_document_link(href: str, resolved: str, url: str) -> bool:
+    """True if the link only points at a fragment of the page itself."""
+    if href.startswith("#"):
+        return True
+    if not url or "#" not in resolved:
+        return False
+    return resolved.split("#", 1)[0] == url.split("#", 1)[0]
+
+
+def _address_text(resolved: str) -> str:
+    """Text for a link that nothing names: the address it points at.
+
+    ``mailto:`` and ``tel:`` links show the address or number; any other
+    link shows its URL, which is what assistive technology reads out for a
+    link with no accessible name.
+    """
+    scheme, sep, rest = resolved.partition(":")
+    if sep and scheme.lower() in ("mailto", "tel"):
+        address = unquote(rest.split("?", 1)[0]).strip()
+        if address:
+            return address
+    return resolved
+
+
+def _empty_link(el: HtmlElement, href: str, resolved: str, url: str) -> Link | None:
+    """The node for an ``<a href>`` with no visible content, or ``None``.
+
+    Such a link shows nothing on the page, so by default it adds nothing:
+
+    * ``aria-hidden="true"`` -- the page declares it is not content (a
+      heading permalink, a duplicate overlay link): nothing.
+    * an accessible name (``aria-label``, ``title``, or one from the icon
+      inside: see :func:`_descendant_name`) -- a link with that name as
+      its text. A ``title`` used as the text is not repeated as the title.
+    * no name, and the target is a fragment of this page -- nothing; it
+      leads nowhere a reader of the converted text could go.
+    * no name, another resource -- the target is information the page
+      gives in no other form (an unlabelled icon link to a profile or a
+      ``mailto:``), so the link is kept with its address as text.
+    """
+    if el.get("aria-hidden") == "true":
+        return None
+    title = el.get("title") or None
+    label = _collapsed(el.get("aria-label"))
+    if not label and title and _collapsed(title):
+        label, title = _collapsed(title), None
+    if not label:
+        label = _descendant_name(el)
+    if not label:
+        if _is_same_document_link(href, resolved, url):
+            return None
+        label = _address_text(resolved)
+    return mk_link(resolved, (mk_text(label),), title)
+
+
 def _inline_items(el: HtmlElement, url: str) -> list[_InlineItem]:
     """Inline items for one inline-level element (not its tail)."""
     tag = el.tag.lower() if isinstance(el.tag, str) else ""
@@ -1205,7 +1396,12 @@ def _inline_items(el: HtmlElement, url: str) -> list[_InlineItem]:
         if href and _is_action_link(href):
             return []
         resolved = resolve_url(href, url) if href else ""
-        if resolved and not _is_safe_url(resolved):
+        if not resolved:
+            # ``<a>`` with no ``href`` (a placeholder, a named anchor or a
+            # script-driven control) links nowhere: keep its content as
+            # plain inline content instead of a link with an empty target.
+            return _collect_inlines(el, url)
+        if not _is_safe_url(resolved):
             # Sec-4 (security finding #4): drop the dangerous link but
             # preserve the user-visible text. Pre-fix this branch
             # returned ``None``, silently swallowing the inner text --
@@ -1225,10 +1421,13 @@ def _inline_items(el: HtmlElement, url: str) -> list[_InlineItem]:
             return mk_link(resolved, children, title)
 
         items = _wrapped(el, url, build_link)
-        if resolved and not any(isinstance(i, Link) for i in items):
-            # Link with no visible text -- use href as text.
-            lead = [i for i in items if i is _BOUNDARY or _is_space_text(i)]
-            return [*lead, mk_link(resolved, (mk_text(resolved),), title)]
+        if not any(isinstance(i, Link) for i in items):
+            # Link with no visible content: nothing, or a link named by its
+            # accessible name or address. Whitespace and block boundaries
+            # it held still separate its neighbours.
+            edges = [i for i in items if i is _BOUNDARY or _is_space_text(i)]
+            link = _empty_link(el, href, resolved, url)
+            return edges if link is None else [*edges, link]
         return items
 
     if tag == "img":
@@ -1299,7 +1498,9 @@ def process_element(el: HtmlElement, url: str) -> list[Block]:
     # Headings.
     if tag in HEADING_TAGS:
         depth = int(tag[1])
-        children = trim_inline_whitespace(list(process_inlines(el, url)))
+        # A heading is one line: ``<br>`` and block children separate
+        # words, they do not break the line.
+        children = trim_inline_whitespace(_breaks_to_spaces(process_inlines(el, url)))
         if not children:
             return []
         return [mk_heading(depth, tuple(children), prov)]
@@ -1410,6 +1611,11 @@ def process_element(el: HtmlElement, url: str) -> list[Block]:
     if tag in INLINE_FORMATTING_TAGS or tag in _EXTRA_INLINE_TAGS:
         if tag != "a" and _has_block_descendant(el):
             return process_children_as_blocks(el, url)
+        if tag == "a" and _has_heading_descendant(el):
+            # A heading inside a link stays a heading (a "card" link).
+            linked = _process_heading_link(el, url)
+            if linked is not None:
+                return linked
         inlines = _element_to_inline_list(el, url)
         if inlines:
             return [mk_paragraph(tuple(inlines), prov)]
@@ -1426,6 +1632,53 @@ def process_element(el: HtmlElement, url: str) -> list[Block]:
         return [mk_paragraph(inlines, prov)]
 
     return []
+
+
+def _has_heading_descendant(el: HtmlElement) -> bool:
+    return next(el.iter(*HEADING_TAGS), None) is not None
+
+
+def _breaks_to_spaces(inlines: list[Inline] | tuple[Inline, ...]) -> list[Inline]:
+    """Replace every line break in ``inlines`` (at any depth) with a space."""
+    out: list[Inline] = []
+    for node in inlines:
+        if isinstance(node, LineBreak):
+            out.append(mk_text(" "))
+            continue
+        children = getattr(node, "children", None)
+        if children and any(isinstance(d, LineBreak) for c in children for d in walk(c)):
+            node = node.model_copy(update={"children": tuple(_breaks_to_spaces(children))})
+        out.append(node)
+    return merge_adjacent_text(out)
+
+
+def _process_heading_link(el: HtmlElement, url: str) -> list[Block] | None:
+    """Blocks for an ``<a>`` that wraps a heading, or ``None`` if it has none.
+
+    ``<a href="/p"><h3>Name</h3><span>Role</span></a>`` is laid out as a
+    heading and a line of text that are both clickable. Flattening it to
+    one inline link loses the heading, so the content keeps its block
+    structure and each heading carries the link; the other blocks stay
+    plain (the target is already on the heading next to them). A link
+    that is unsafe or has no ``href`` leaves the blocks unlinked.
+    """
+    href = el.get("href", "")
+    if href and _is_action_link(href):
+        return []
+    blocks = process_children_as_blocks(el, url)
+    if not any(isinstance(b, Heading) for b in blocks):
+        return None
+    resolved = resolve_url(href, url) if href else ""
+    if not resolved or not _is_safe_url(resolved):
+        return blocks
+    title = el.get("title") or None
+    result: list[Block] = []
+    for block in blocks:
+        if isinstance(block, Heading) and not any(isinstance(n, Link) for n in walk(block)):
+            link = mk_link(resolved, block.children, title)
+            block = mk_heading(block.depth, (link,), block.provenance)
+        result.append(block)
+    return result
 
 
 def _element_to_inline_list(el: HtmlElement, url: str) -> list[Inline]:
@@ -1702,8 +1955,12 @@ def _process_list_items(el: HtmlElement, url: str) -> list[ListItem]:
             continue
 
         # Check if <li> has block-level children (p, ul, ol, blockquote, etc.)
+        # or a heading at any depth (``<li><a><h3>Name</h3>...</a></li>``),
+        # which the inline path would flatten into the paragraph.
         has_block_children = any(
-            isinstance(c.tag, str) and c.tag.lower() in BLOCK_LEVEL_TAGS for c in child
+            isinstance(c.tag, str)
+            and (c.tag.lower() in BLOCK_LEVEL_TAGS or _has_heading_descendant(c))
+            for c in child
         )
 
         if has_block_children:

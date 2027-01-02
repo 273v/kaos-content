@@ -134,3 +134,9 @@ artifacts are affected.
 Update `CHANGELOG.md` for released user-visible behavior changes, public API
 changes, schema changes, package metadata changes, security changes, and
 deprecations. Do not edit release metadata for docs-only agent guidance.
+
+Keep changelog entries, commit messages, and pull request text short and
+general: state the underlying issue and the rule now applied, in a few lines.
+Do not narrate the downstream case that exposed it, name downstream projects,
+sites, or people, or quote figures from a private corpus. A fix should solve
+the general problem, not the example that revealed it.
