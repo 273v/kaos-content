@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.9] — 2027-01-02
+
 ### Added
 
 - `clean_extracted_text()` / `is_noncharacter()` in `kaos_content.normalize`: character-class normalization for text extracted from PDF text layers, OCR or HTML. Noncharacters (e.g. the legacy PDFium hyphen marker U+FFFE) and SOFT HYPHEN (U+00AD) at a line end before a lowercase continuation join the word; elsewhere they are removed (default-ignorable); NFKC last (optional). Case and whitespace are kept.
@@ -30,59 +32,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replace a table of the same name. A read-only database still gets a view.
 - `register_table` works with DuckDB 2 when `pyarrow` is not installed. DuckDB 2 wraps
   the missing-module error, which bypassed the existing fallback.
-- **Words no longer run into image alt text or padded inline elements.**
-  `serialize_text` rendered an image's alt text with no separation, so
-  `<img alt="Return to top"><a>Return to top</a>` became `Return to
-  topReturn to top` and `Date<img alt="sort descending">` became
-  `Datesort descending`. An image is a separate box on the page: its alt is
-  now separated from an adjacent word by a space (never before punctuation
-  or after an opening bracket), a blank alt still separates its neighbours,
-  and alt whitespace is trimmed. In the HTML walker, an inline element whose
-  inline `style` sets a non-zero horizontal `padding` or `margin` (for
-  example `YEAs<span style="padding-left:10px">49</span>` on Senate
-  roll-call pages) is separated from the text on that side. On 2,444 public
-  U.S. government pages, 30 documents gain separating spaces and 213 lose a
-  stray trailing space; no word is split.
-
-- **HTML parser no longer glues words across inline element boundaries.**
-  `collapse_whitespace` returned `""` for whitespace-only text, so the
-  space held by a whitespace-only text node or tail vanished:
-  `For<span> </span>the` became `Forthe` and `<b>a</b> <i>b</i>` became
-  `ab`. Edge whitespace was tested against ASCII only, so `&nbsp;` before
-  or after an element was dropped too. Whitespace now follows CSS
-  `white-space: normal`: any whitespace run (NBSP included) between inline
-  elements is one space, spaces that meet across a boundary collapse to
-  one, and whitespace at a line start or end is dropped. Leading and
-  trailing whitespace of `<b>`, `<i>`, `<a>`, `<sub>`, `<sup>`, `<s>` moves
-  outside the node, so Markdown output no longer has `** bold **`. On 2,251
-  public U.S. government pages the glued-token rate fell from 11.1 to
-  0.03 per 1,000 words.
-- **Block-level elements inside inline content end the line.** `<div>`,
-  `<p>`, `<li>`, `<td>` and other block elements (and an inline
-  `style="display:block"`) nested in a link, span or other inline element
-  were flattened with `text_content()` and ran into each other
-  (`<a><div>A</div><div>B</div></a>` gave `AB`). They now become line
-  breaks. Unknown inline tags (`<cite>`, `<q>`, `<label>`, Word's `<o:p>`)
-  are expanded in place, so their own spacing survives.
-- **Text and inline elements directly in a block container form one
-  paragraph.** `<div>quoted <b>x</b> <i>y</i></div>` gave three
-  paragraphs; it is now one, like a browser's anonymous block box. Two
-  inline elements that touch with no whitespace at this level, and two
-  links separated only by whitespace (menus, link lists), are separated
-  by a line break. An inline element that wraps block content
-  (`<span><p>..</p><p>..</p></span>`) is laid out as those blocks.
-- **Paragraphs inside a table cell stay apart in text output.**
-  `serialize_text` joined the blocks of a cell with no separator
-  (`Respondents:Agri-Fintech`); each block is now on its own line, as a
-  `<br>` already rendered.
-- **Page-wrapper `<form>` elements are no longer dropped.** ASP.NET
-  WebForms and Lotus Domino pages put the whole body inside one `<form>`,
-  and every `<form>` was skipped, so those pages parsed to nothing. A
-  `<form>` that contains page content (headings, paragraphs, tables,
-  lists, `<main>`, `<article>`) is now walked; `<select>`, `<datalist>`
-  and `<textarea>` never contribute text. A `<nav>`, `<header>` or
-  `<footer>` that wraps `<main>`, an `<article>` or `role="main"` (lxml
-  nests the rest of a page inside an unclosed one) is no longer skipped.
+- **Words no longer run into image alt text or padded inline elements.** In text output
+  an image's alt text is separated from an adjacent word by a space (not before
+  punctuation or after an opening bracket). In the HTML parser, an inline element whose
+  inline `style` sets a horizontal `padding` or `margin` is separated from the text on
+  that side.
+- **HTML parser keeps whitespace at inline element boundaries.** Whitespace follows CSS
+  `white-space: normal`: a whitespace run between inline elements, a non-breaking space
+  included, is one space (`For<span> </span>the` was `Forthe`). Leading and trailing
+  whitespace of `<b>`, `<i>`, `<a>`, `<sub>`, `<sup>` and `<s>` moves outside the node,
+  so markdown output no longer has `** bold **`.
+- **Block-level elements inside inline content end the line.** A `<div>`, `<p>`, `<li>`,
+  `<td>` or other block element (or `style="display:block"`) nested in a link, span or
+  other inline element becomes a line break instead of running into its neighbour.
+  Unknown inline tags are expanded in place.
+- **Text and inline elements directly in a block container form one paragraph**, not one
+  paragraph per element. Two inline elements that touch with no whitespace, and two
+  links separated only by whitespace, are separated by a line break. An inline element
+  that wraps block content is laid out as those blocks.
+- **Paragraphs inside a table cell stay apart in text output**: each block of a cell is
+  on its own line.
+- **Page-wrapper `<form>` elements are no longer dropped.** A `<form>` that contains
+  page content is walked; `<select>`, `<datalist>` and `<textarea>` never contribute
+  text. A `<nav>`, `<header>` or `<footer>` that wraps `<main>`, an `<article>` or
+  `role="main"` is no longer skipped.
 
 ### Security
 
